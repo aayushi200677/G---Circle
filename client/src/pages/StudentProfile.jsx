@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { userService } from '../services/userService.js';
@@ -25,6 +25,7 @@ import {
   MessageSquare,
   Award,
   Video,
+  Camera,
 } from 'lucide-react';
 
 const PROFICIENCY_OPTIONS = [
@@ -72,6 +73,103 @@ export default function StudentProfile() {
   const [deletingVideoId, setDeletingVideoId] = useState(null);
 
   const [successBanner, setSuccessBanner] = useState('');
+  const [showAvatarModal, setShowAvatarModal] = useState(false);
+  const [selectedAvatar, setSelectedAvatar] = useState(null);
+  const [avatarPreviewUrl, setAvatarPreviewUrl] = useState('');
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const avatarInputRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (avatarPreviewUrl) URL.revokeObjectURL(avatarPreviewUrl);
+    };
+  }, [avatarPreviewUrl]);
+
+  const openAvatarModal = () => {
+    setSelectedAvatar(null);
+    setAvatarPreviewUrl('');
+    if (avatarInputRef.current) avatarInputRef.current.value = '';
+    setShowAvatarModal(true);
+  };
+
+  const closeAvatarModal = () => {
+    if (isUploadingAvatar) return;
+    setShowAvatarModal(false);
+    setSelectedAvatar(null);
+    setAvatarPreviewUrl('');
+    if (avatarInputRef.current) avatarInputRef.current.value = '';
+  };
+
+  const handleAvatarSelection = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      setSuccessBanner('Please select a JPG, PNG, or WebP image.');
+      setTimeout(() => setSuccessBanner(''), 3500);
+      event.target.value = '';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setSuccessBanner('Image must be 5 MB or smaller.');
+      setTimeout(() => setSuccessBanner(''), 3500);
+      event.target.value = '';
+      return;
+    }
+
+    setSelectedAvatar(file);
+    setAvatarPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const handleSaveAvatar = async () => {
+    if (!selectedAvatar) return;
+    const formData = new FormData();
+    formData.append('avatar', selectedAvatar);
+
+    try {
+      setIsUploadingAvatar(true);
+      const response = await userService.uploadAvatar(formData);
+      if (response.success && response.data) {
+        const updatedProfile = { ...profile, avatar: response.data.avatar };
+        setProfile(updatedProfile);
+        updateUser({ avatar: response.data.avatar });
+        setShowAvatarModal(false);
+        setSelectedAvatar(null);
+        setAvatarPreviewUrl('');
+        if (avatarInputRef.current) avatarInputRef.current.value = '';
+        setSuccessBanner('Profile picture updated successfully.');
+        setTimeout(() => setSuccessBanner(''), 3500);
+      }
+    } catch (error) {
+      setSuccessBanner(error.message || 'Failed to upload profile picture.');
+      setTimeout(() => setSuccessBanner(''), 4000);
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    try {
+      setIsUploadingAvatar(true);
+      const response = await userService.removeAvatar();
+      if (response.success) {
+        setProfile((prev) => ({ ...prev, avatar: null }));
+        updateUser({ avatar: null });
+        setShowAvatarModal(false);
+        setSelectedAvatar(null);
+        setAvatarPreviewUrl('');
+        if (avatarInputRef.current) avatarInputRef.current.value = '';
+        setSuccessBanner('Profile picture removed successfully.');
+        setTimeout(() => setSuccessBanner(''), 3500);
+      }
+    } catch (error) {
+      setSuccessBanner(error.message || 'Failed to remove profile picture.');
+      setTimeout(() => setSuccessBanner(''), 4000);
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
 
   const handleDeleteShowcaseVideo = async (videoId) => {
     try {
@@ -263,11 +361,24 @@ export default function StudentProfile() {
       {/* Profile Header Hero Card */}
       <div className="profile-hero-card card">
         <div className="hero-top">
-          <img
-            src={profile.avatar || `https://api.dicebear.com/7.x/initials/svg?seed=${profile.name}&backgroundColor=722F3E&textColor=FAF8F4`}
-            alt={profile.name}
-            className="hero-avatar"
-          />
+          <div className="hero-avatar-wrap">
+            <img
+              src={profile.avatar || `https://api.dicebear.com/7.x/initials/svg?seed=${profile.name}&backgroundColor=722F3E&textColor=FAF8F4`}
+              alt={profile.name}
+              className="hero-avatar"
+            />
+            {isOwnProfile && (
+              <button
+                type="button"
+                className="hero-avatar-edit"
+                onClick={openAvatarModal}
+                title="Change profile picture"
+                aria-label="Change profile picture"
+              >
+                <Camera size={14} />
+              </button>
+            )}
+          </div>
 
           <div className="hero-info">
             <div className="name-row">
@@ -551,6 +662,66 @@ export default function StudentProfile() {
           </div>
         )}
       </div>
+
+      {/* Profile Picture Modal */}
+      <Modal
+        isOpen={showAvatarModal}
+        onClose={closeAvatarModal}
+        title="Profile Picture"
+        maxWidth="420px"
+      >
+        <div className="avatar-upload-content">
+          <img
+            src={avatarPreviewUrl || profile.avatar || `https://api.dicebear.com/7.x/initials/svg?seed=${profile.name}&backgroundColor=722F3E&textColor=FAF8F4`}
+            alt="Profile picture preview"
+            className="avatar-upload-preview"
+          />
+          <input
+            ref={avatarInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+            onChange={handleAvatarSelection}
+            hidden
+          />
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => avatarInputRef.current?.click()}
+            disabled={isUploadingAvatar}
+          >
+            <Camera size={15} /> {selectedAvatar ? 'Choose another image' : 'Choose image'}
+          </button>
+          <p className="avatar-upload-hint">JPG, PNG, or WebP. Maximum size: 5 MB.</p>
+        </div>
+        <div className="modal-actions">
+          {profile.avatar && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={handleRemoveAvatar}
+              disabled={isUploadingAvatar}
+            >
+              <Trash2 size={14} /> Remove
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={closeAvatarModal}
+            disabled={isUploadingAvatar}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleSaveAvatar}
+            disabled={!selectedAvatar || isUploadingAvatar}
+          >
+            {isUploadingAvatar ? 'Uploading...' : 'Save'}
+          </button>
+        </div>
+      </Modal>
 
       {/* Edit Profile Modal */}
       <Modal
@@ -1187,6 +1358,60 @@ export default function StudentProfile() {
           justify-content: flex-end;
           gap: 10px;
           margin-top: 20px;
+        }
+
+
+        .hero-avatar-wrap {
+          position: relative;
+          width: 88px;
+          height: 88px;
+          flex-shrink: 0;
+        }
+
+        .hero-avatar-wrap .hero-avatar {
+          display: block;
+        }
+
+        .hero-avatar-edit {
+          position: absolute;
+          right: -2px;
+          bottom: -2px;
+          width: 27px;
+          height: 27px;
+          border: 2px solid var(--bg-card);
+          border-radius: 50%;
+          background: var(--accent-primary);
+          color: #fff;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          padding: 0;
+        }
+
+        .hero-avatar-edit:hover {
+          background: var(--accent-primary-hover, var(--accent-primary));
+        }
+
+        .avatar-upload-content {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 14px;
+        }
+
+        .avatar-upload-preview {
+          width: 112px;
+          height: 112px;
+          border-radius: 50%;
+          object-fit: cover;
+          border: 3px solid var(--border-strong);
+        }
+
+        .avatar-upload-hint {
+          font-size: 12px;
+          color: var(--text-muted);
+          text-align: center;
         }
 
         @media (max-width: 768px) {
