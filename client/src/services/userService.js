@@ -3,6 +3,8 @@ import api from './api.js';
 export const userService = {
   getMe: () => api.get('/users/me'),
   updateMe: (data) => api.put('/users/me', data),
+  uploadAvatar: (formData) => api.post('/users/me/avatar', formData),
+  removeAvatar: () => api.delete('/users/me/avatar'),
   getPublicProfile: (id) => api.get(`/users/${id}`),
   searchStudents: (params) => api.get('/users/search', { params }),
   getSkillsCatalog: () => api.get('/skills'),

@@ -1,4 +1,33 @@
 import prisma from '../../config/db.js';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+const avatarStorageDir = path.resolve(moduleDir, '../../../uploads/profile-avatars');
+const avatarPublicPrefix = '/api/users/avatar-files/';
+
+const getOwnedAvatarFilename = (avatarUrl) => {
+  if (typeof avatarUrl !== 'string' || !avatarUrl.startsWith(avatarPublicPrefix)) return null;
+  const filename = avatarUrl.slice(avatarPublicPrefix.length);
+  return /^[a-f0-9-]{36}\.(?:jpg|png|webp)$/.test(filename) ? filename : null;
+};
+
+const removeUnusedUploadedAvatar = async (avatarUrl) => {
+  const filename = getOwnedAvatarFilename(avatarUrl);
+  if (!filename) return;
+
+  const stillReferenced = await prisma.user.count({ where: { avatar: avatarUrl } });
+  if (stillReferenced > 0) return;
+
+  const safePath = path.join(avatarStorageDir, filename);
+  try {
+    await fs.unlink(safePath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+};
 
 export const getCurrentUserProfile = async (userId) => {
   const user = await prisma.user.findUnique({
@@ -231,4 +260,58 @@ export const searchStudents = async (filters) => {
   });
 
   return students;
+};
+
+
+export const saveProfileAvatar = async (userId, imageBuffer, extension) => {
+  await fs.mkdir(avatarStorageDir, { recursive: true });
+  const filename = `${randomUUID()}.${extension}`;
+  const destination = path.join(avatarStorageDir, filename);
+  const avatarUrl = `${avatarPublicPrefix}${filename}`;
+
+  await fs.writeFile(destination, imageBuffer, { flag: 'wx', mode: 0o644 });
+  let previousAvatar;
+  try {
+    const existing = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { avatar: true },
+    });
+    if (!existing) {
+      const error = new Error('User not found.');
+      error.statusCode = 404;
+      throw error;
+    }
+    previousAvatar = existing.avatar;
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: { avatar: avatarUrl },
+    });
+  } catch (error) {
+    try { await fs.unlink(destination); } catch (_) {}
+    throw error;
+  }
+
+  // Cleanup is best-effort after the database points at the new image.
+  try { await removeUnusedUploadedAvatar(previousAvatar); } catch (_) {}
+  return avatarUrl;
+};
+
+export const removeProfileAvatar = async (userId) => {
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { avatar: true },
+  });
+  if (!existing) {
+    const error = new Error('User not found.');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: { avatar: null },
+  });
+  try { await removeUnusedUploadedAvatar(existing.avatar); } catch (_) {}
+  return null;
 };

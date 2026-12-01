@@ -3,10 +3,14 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import rateLimit from 'express-rate-limit';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import apiRouter from './routes/index.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 const app = express();
+const appDir = path.dirname(fileURLToPath(import.meta.url));
+const avatarStorageDir = path.resolve(appDir, '../uploads/profile-avatars');
 
 app.use(helmet());
 
@@ -59,6 +63,19 @@ app.get('/api/health', (req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+// Publicly serve only generated profile-avatar files; filenames are server-generated UUIDs.
+app.use('/api/users/avatar-files', express.static(avatarStorageDir, {
+  dotfiles: 'deny',
+  index: false,
+  fallthrough: true,
+  maxAge: '1y',
+  immutable: true,
+  setHeaders: (res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', 'inline');
+  },
+}));
 
 app.use('/api', apiRouter);
 
